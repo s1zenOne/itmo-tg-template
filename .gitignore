@@ -1,8 +1,10 @@
 .venv/
 .env
-.env.cloud
+.env.*
+!.env.example
 .deploy/
 .lab1/
+.DS_Store
 __pycache__/
 .pytest_cache/
 .ruff_cache/
