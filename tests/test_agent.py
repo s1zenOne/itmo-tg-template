@@ -265,7 +265,7 @@ async def test_telegram_write_uses_update_owner_and_explicit_callback():
     )
     prepared = PreparedReminder(
         ACTION,
-        "отправить отчёт",
+        "отправить отчёт.",
         datetime(2026, 10, 13, 15, 30, tzinfo=UTC),
         TIMEZONE,
         datetime(2026, 10, 12, 6, 5, tzinfo=UTC),
@@ -296,7 +296,7 @@ async def test_telegram_write_uses_update_owner_and_explicit_callback():
     )
     await dispatcher.feed_update(bot, Update(update_id=71, message=message))
     agent.store.prepare_reminder.assert_awaited_once_with(
-        101, 71, "отправить отчёт", prepared.remind_at, TIMEZONE
+        101, 71, "отправить отчёт.", prepared.remind_at, TIMEZONE
     )
     agent.mcp.call.assert_not_awaited()
     sent = [
@@ -379,3 +379,56 @@ async def test_tools_command_reports_discovered_read_and_write_metadata():
     assert text.count("(чтение)") == 2
     assert text.count("(изменение, нужно подтверждение)") == 1
     assert all(tool.name in text and tool.description in text for tool in agent.mcp.tools)
+
+
+@pytest.mark.parametrize(
+    ("task", "timestamp"),
+    [
+        ("лабораторную", "2026-10-13T17:00"),
+        ("отправить лабораторную преподавателю Петрову", "2026-10-13T17:00"),
+        ("отправить лабораторную преподавателю Иванову", "2026-10-13T18:00"),
+    ],
+)
+async def test_reminder_rejects_changed_or_partial_intent(task, timestamp):
+    agent = agent_fixture(call(REMINDER, {"text": task, "remind_at": timestamp}))
+    response = await agent.answer(
+        101, 71, messages("Напомни завтра в 17 отправить лабораторную преподавателю Иванову"), 0.3
+    )
+    assert "Уточните" in response.text
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("query", "task", "proposed", "instant"),
+    [
+        (
+            "Напомни завтра в 18:30 отправить отчёт.",
+            "отправить отчёт",
+            "2026-10-13T18:30",
+            datetime(2026, 10, 13, 15, 30, tzinfo=UTC),
+        ),
+        (
+            "Напомни 15 октября в 09:00 проверить расписание.",
+            "проверить расписание",
+            "2026-10-15T09:00",
+            datetime(2026, 10, 15, 6, tzinfo=UTC),
+        ),
+        (
+            "Через два часа напомни сделать перерыв.",
+            "сделать перерыв",
+            "2026-10-12T11:00",
+            datetime(2026, 10, 12, 8, tzinfo=UTC),
+        ),
+    ],
+)
+async def test_reminder_baseline_phrases_preserve_original_task(query, task, proposed, instant):
+    agent = agent_fixture(call(REMINDER, {"text": task, "remind_at": proposed}))
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, task + ".", instant, TIMEZONE, datetime(2026, 10, 12, 6, 5, tzinfo=UTC), "pending"
+    )
+    response = await agent.answer(101, 71, messages(query), 0.3)
+    assert task + "." in response.text
+    agent.store.prepare_reminder.assert_awaited_once_with(101, 71, task + ".", instant, TIMEZONE)
+    agent.store.confirm_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()

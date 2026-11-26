@@ -25,6 +25,7 @@ from app.config import Settings
 from app.llm import LLMError
 from app.mcp_tools.client import MCPClient, MCPUnavailable
 from app.mcp_tools.contracts import REMINDER, SCHEDULE, WEATHER, ToolError, validate_result
+from app.reminder_intent import verified_reminder_text
 from app.reminders import PreparedReminder, ReminderError, get_user_zone, reminder_display_time
 from app.store import AuditDecision, PostgresStore
 
@@ -320,6 +321,25 @@ class AgentService:
                     UNAVAILABLE_MESSAGE, "MCP-соединение недоступно.", validation="пройдена"
                 )
             if last_tool == REMINDER:
+                original = next(
+                    message["content"]
+                    for message in reversed(messages)
+                    if message["role"] == "user"
+                )
+                task = verified_reminder_text(
+                    original,
+                    decision.arguments["text"],
+                    decision.arguments["remind_at"],
+                    context.now,
+                    decision.timezone or "UTC",
+                )
+                if task is None:
+                    return failed(
+                        "Уточните текст и точные дату и время напоминания.",
+                        "Напоминание не соответствует исходному запросу.",
+                    )
+                decision = replace(decision, arguments={**decision.arguments, "text": task})
+                summary = _arguments(last_tool, decision.arguments)
                 return await self._prepare(owner_id, update_id, decision, summary)
             try:
                 result = validate_result(
