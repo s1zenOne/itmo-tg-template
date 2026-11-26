@@ -116,10 +116,11 @@ def make_app(store, llm, settings):
     ):
         service = AssistantService(store, llm, settings)
     else:
+        from app.supervisor import SpecialistRouter
+
         from app.agent import AgentService
         from app.agent_router import AgentRouter
         from app.mcp_tools.contracts import tool_definitions
-        from app.supervisor import SpecialistRouter
 
         mcp = Mock(available=True, tools=tool_definitions(), connect=AsyncMock(return_value=True))
         agent = AgentService(
