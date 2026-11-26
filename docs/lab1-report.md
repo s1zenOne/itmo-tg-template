@@ -75,6 +75,8 @@ Telegram ← части ответа до 4096 символов ← service.py
 
 Перед серией API принял запросы с ролями `system`, `user` и `assistant` при всех четырёх температурах. Эти четыре предпроверки не входят в таблицу. Перед каждым замером скрипт вызывает `AssistantService.reset()` для синтетического чата. Это та же операция, которую вызывает команда `/reset`. Полные ответы и метаданные сохраняются локально в `.lab1/`.
 
+Обезличенные метаданные этой серии и сравнения инструкций сохранены в [файле результатов](evaluation/lab1-temperature-results.json). Полные ответы в репозиторий не включены.
+
 ```bash
 .venv/bin/python -m scripts.lab1_experiment --model nvidia/nemotron-3.5-lightning:free --endpoint nvidia/nvfp4
 ```
@@ -142,6 +144,6 @@ Telegram ← части ответа до 4096 символов ← service.py
 
 Реализованы три режима, раздельное постоянное хранение, защита от поздней записи после сброса, ограничения контекста, обработка ошибок и длинных сообщений. Эксперимент и сравнение инструкций выполнены. Для полной приёмки остаётся демонстрация в Telegram по сценарию раздела 5.
 
-Код лабораторной находится в [форке проекта](https://github.com/s1zenOne/itmo-tg-template). Тег `lab1` зарезервирован для проверенной сдаваемой версии после полной демонстрации.
+Код этого отдельного этапа находится в ветке `codex/lab1` [форка проекта](https://github.com/s1zenOne/itmo-tg-template). Ранее созданный тег `lab1` указывает на более поздний общий код и не переназначался. Для полного подтверждения приёмки остаётся живая демонстрация по сценарию выше; промежуточная метка отдельной ветки не подтверждает её проведение.
 
 **Источники:** [методичка проекта](labs-guide.md#lab1), [каталог моделей OpenRouter](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties), [эндпоинты моделей](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model), [маршрутизация провайдеров](https://openrouter.ai/docs/guides/routing/provider-selection), [метаданные маршрута](https://openrouter.ai/docs/guides/routing/routers/router-metadata), [лимиты OpenRouter](https://openrouter.ai/docs/api_reference/limits), [справка Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli), [модели и варианты OpenCode](https://opencode.ai/docs/models#variants), [Telegram Bot API: sendMessage](https://core.telegram.org/bots/api#sendmessage).
