@@ -394,7 +394,23 @@ async def test_reminder_rejects_changed_or_partial_intent(task, timestamp):
     response = await agent.answer(
         101, 71, messages("Напомни завтра в 17 отправить лабораторную преподавателю Иванову"), 0.3
     )
-    assert "Уточните" in response.text
+    assert "Отправьте напоминание целиком" in response.text
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+async def test_reminder_followup_requires_complete_message_with_example():
+    agent = agent_fixture(
+        call(REMINDER, {"text": "отправить отчёт", "remind_at": "2026-10-13T17:00"})
+    )
+    conversation = [
+        *messages("Напомни отправить отчёт"),
+        {"role": "assistant", "content": "Когда напомнить?"},
+        {"role": "user", "content": "завтра в 17:00"},
+    ]
+    response = await agent.answer(101, 71, conversation, 0.3)
+    assert "задачу и точные дату и время в одном сообщении" in response.text
+    assert "Напомни завтра в 18:30 отправить отчёт" in response.text
     agent.store.prepare_reminder.assert_not_awaited()
     agent.mcp.call.assert_not_awaited()
 
@@ -402,6 +418,12 @@ async def test_reminder_rejects_changed_or_partial_intent(task, timestamp):
 @pytest.mark.parametrize(
     ("query", "task", "proposed", "instant"),
     [
+        (
+            "Напомни завтра в 18:30 КТ",
+            "КТ",
+            "2026-10-13T18:30",
+            datetime(2026, 10, 13, 15, 30, tzinfo=UTC),
+        ),
         (
             "Напомни завтра в 18:30 отправить отчёт.",
             "отправить отчёт",
@@ -424,11 +446,17 @@ async def test_reminder_rejects_changed_or_partial_intent(task, timestamp):
 )
 async def test_reminder_baseline_phrases_preserve_original_task(query, task, proposed, instant):
     agent = agent_fixture(call(REMINDER, {"text": task, "remind_at": proposed}))
+    original_task = task + "." if query.endswith(".") else task
     agent.store.prepare_reminder.return_value = PreparedReminder(
-        ACTION, task + ".", instant, TIMEZONE, datetime(2026, 10, 12, 6, 5, tzinfo=UTC), "pending"
+        ACTION,
+        original_task,
+        instant,
+        TIMEZONE,
+        datetime(2026, 10, 12, 6, 5, tzinfo=UTC),
+        "pending",
     )
     response = await agent.answer(101, 71, messages(query), 0.3)
-    assert task + "." in response.text
-    agent.store.prepare_reminder.assert_awaited_once_with(101, 71, task + ".", instant, TIMEZONE)
+    assert original_task in response.text
+    agent.store.prepare_reminder.assert_awaited_once_with(101, 71, original_task, instant, TIMEZONE)
     agent.store.confirm_reminder.assert_not_awaited()
     agent.mcp.call.assert_not_awaited()
