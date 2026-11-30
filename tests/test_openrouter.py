@@ -321,6 +321,26 @@ async def test_terminal_errors_never_switch_model(monkeypatch, caplog, status, p
     assert "moderated" not in caplog.text
 
 
+async def test_attempt_start_is_logged_before_request_without_dialogue(monkeypatch, caplog):
+    session = fake_session(monkeypatch, FakeResponse(200, completion()))
+    post = session.post
+
+    def checked_post(url, **kwargs):
+        assert f"Начало вызова модели: id=req-log model={PRIMARY}" in caplog.text
+        return post(url, **kwargs)
+
+    session.post = checked_post
+    with caplog.at_level(logging.INFO):
+        async with OpenRouterChatClient(settings()) as client:
+            await client.generate(DIALOGUE, 0.3, "req-log")
+
+    assert f"Попытка модели: id=req-log model={PRIMARY}" in caplog.text
+    assert "result=ok" in caplog.text
+    assert "synthetic-key" not in caplog.text
+    assert "Синтетическая инструкция" not in caplog.text
+    assert "Первый вопрос" not in caplog.text
+
+
 async def test_response_uses_actual_model_and_selected_provider(monkeypatch):
     fake_session(monkeypatch, FakeResponse(200, completion(model=RESERVE, provider=ROUTE)))
 
