@@ -1,8 +1,10 @@
 import asyncio
 import logging
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from dotenv import dotenv_values
 
 from app.config import DEFAULT_OPENROUTER_MODELS, ConfigError, Settings
 from app.health import HealthState, health_result
@@ -126,8 +128,14 @@ def test_openrouter_default_pool_keeps_catalog_priority(tmp_path):
         },
     )
 
+    assert settings.openrouter_models == (
+        PRIMARY,
+        RESERVE,
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+    )
     assert settings.openrouter_models == DEFAULT_OPENROUTER_MODELS
-    assert settings.openrouter_models[0] == PRIMARY
+    example = dotenv_values(Path(__file__).resolve().parents[1] / ".env.example")
+    assert example["OPENROUTER_MODELS"] == ",".join(DEFAULT_OPENROUTER_MODELS)
 
 
 @pytest.mark.parametrize("value", ["abc", "0", "65536"])

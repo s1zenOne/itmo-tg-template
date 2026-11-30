@@ -33,7 +33,7 @@ EXPERIMENT_CHAT_ID = 0  # Синтетический ID, которого нет
 VERIFIED_ENDPOINTS = {
     "google/gemma-4-26b-a4b-it:free": ("google-ai-studio", "Google AI Studio"),
     "nvidia/nemotron-3.5-lightning:free": ("nvidia/nvfp4", "Nvidia"),
-    "dots-studio/dots-3-note-preview:free": ("atlas-cloud/fp8", "AtlasCloud"),
+    "nvidia/nemotron-3-ultra-550b-a55b:free": ("nvidia", "Nvidia"),
 }
 _ENDPOINT_SLUG = re.compile(r"[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?\Z")
 _PREFLIGHT_DIALOGUE = [

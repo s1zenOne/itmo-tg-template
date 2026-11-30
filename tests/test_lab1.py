@@ -588,6 +588,14 @@ async def test_experiment_resets_history_for_each_real_call_path(tmp_path, monke
     assert data["constant_settings"]["provider_fallbacks"] is False
 
 
+def test_experiment_pins_current_third_default_model_to_catalog_endpoint():
+    from scripts.lab1_experiment import _route
+
+    model = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    settings = Settings(bot_token="unused", postgres_password="unused")
+    assert _route(settings, model, None) == (model, "nvidia", "Nvidia")
+
+
 async def test_experiment_route_change_stops_before_recording_series(tmp_path, monkeypatch):
     from scripts import lab1_experiment as experiment
 
