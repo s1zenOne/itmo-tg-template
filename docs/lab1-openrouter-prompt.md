@@ -16,6 +16,8 @@
 | `xingchen-agi/xing4.0-29b-a4b:free` | `phala` |
 | `dots-studio/dots-3-note-preview:free` | `atlas-cloud/fp8` |
 
+1 декабря 2026 года Dots вернула пустой список эндпоинтов. Вместо неё в конфигурацию добавлена `nvidia/nemotron-3-ultra-550b-a55b:free` с эндпоинтом `nvidia`. Каталог заявляет бесплатный текстовый ввод и вывод и поддержку `temperature`; отдельная предпроверка на синтетическом диалоге дала ответы при всех четырёх температурах.
+
 ## Подключи OpenRouter и переключение между моделями
 
 - Используй существующий асинхронный HTTP-клиент и `POST https://openrouter.ai/api/v1/chat/completions`. Задай `OPENROUTER_API_BASE_URL` по умолчанию как `https://openrouter.ai/api/v1` и читай ключ из `OPENROUTER_API_KEY`. Передавай ключ через `Authorization: Bearer`. В `.env.example` оставь ключ пустым. Обнови проверку настроек, фильтр секретов, локальный запуск и проброс параметров в Compose. В README объясни переход со старых `LLM_API_KEY`, `LLM_API_BASE_URL` и `LLM_MODEL`. Старый адрес и ключ не должны использоваться автоматически. Реальный ключ передавай только официальному хосту OpenRouter по HTTPS. [Chat Completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion).

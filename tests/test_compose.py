@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.config import DEFAULT_OPENROUTER_MODELS
 from scripts.common import compose_quote
 from scripts.local import compose_command
 
@@ -25,7 +26,7 @@ def test_local_and_cloud_compose_ports_credentials_and_healthchecks(tmp_path):
     environ = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith(("POSTGRES_", "BOT_TOKEN", "COMPOSE_"))
+        if not key.startswith(("POSTGRES_", "BOT_TOKEN", "COMPOSE_", "OPENROUTER_"))
     }
     command = compose_command(root)
     command[command.index("--env-file") + 1] = str(env_file)
@@ -64,6 +65,7 @@ def test_local_and_cloud_compose_ports_credentials_and_healthchecks(tmp_path):
     assert all(not service.get("ports") for service in cloud.values())
     assert cloud["bot"]["environment"]["POSTGRES_HOST"] == "db"
     assert cloud["bot"]["environment"]["POSTGRES_PORT"] == "5432"
+    assert cloud["bot"]["environment"]["OPENROUTER_MODELS"] == ",".join(DEFAULT_OPENROUTER_MODELS)
     assert "app.healthcheck" in cloud["bot"]["healthcheck"]["test"]
     assert cloud["bot"]["healthcheck"]["timeout"] == "20s"
     assert cloud["bot"]["depends_on"]["db"]["condition"] == "service_healthy"
