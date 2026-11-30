@@ -509,7 +509,7 @@ async def test_lab3_rejects_partial_or_substituted_reminder_before_preparation(t
         messages("Напомни завтра в 17 отправить лабораторную преподавателю Иванову"),
         0.3,
     )
-    assert "Уточните" in response.text
+    assert "Отправьте напоминание целиком" in response.text
     agent.store.prepare_reminder.assert_not_awaited()
     agent.store.confirm_reminder.assert_not_awaited()
     agent.mcp.call.assert_not_awaited()
