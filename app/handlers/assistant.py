@@ -1,8 +1,10 @@
 """Telegram-команды и доставка обычного текста."""
 
 import asyncio
+from contextlib import suppress
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
 
 from app.service import AssistantService
@@ -62,7 +64,8 @@ def create_router(service: AssistantService) -> Router:
             else:
                 reply = "Неизвестная команда. Отправьте /start для списка команд."
         else:
-            await bot.send_chat_action(chat_id=message.chat.id, action="typing")
+            with suppress(TelegramAPIError):
+                await bot.send_chat_action(chat_id=message.chat.id, action="typing")
             typing_task = asyncio.create_task(_refresh_typing(bot, message.chat.id))
             try:
                 reply = await service.answer(message.chat.id, raw)
