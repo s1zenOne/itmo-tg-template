@@ -5,7 +5,7 @@ from contextlib import suppress
 from uuid import UUID
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 
 from app.agent_router import UNAVAILABLE_MESSAGE
@@ -117,7 +117,8 @@ def create_router(
             else:
                 reply = "Неизвестная команда. Отправьте /start для списка команд."
         else:
-            await bot.send_chat_action(chat_id=message.chat.id, action="typing")
+            with suppress(TelegramAPIError):
+                await bot.send_chat_action(chat_id=message.chat.id, action="typing")
             typing_task = asyncio.create_task(_refresh_typing(bot, message.chat.id))
             try:
                 response = await service.answer_update(
