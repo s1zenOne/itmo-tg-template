@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from aiogram import Bot, Dispatcher
-from aiogram.methods import SendMessage
+from aiogram.exceptions import TelegramNetworkError
+from aiogram.methods import SendChatAction, SendMessage
 from aiogram.types import Chat, Message, Update, User
 
 from app.config import Settings
@@ -255,9 +256,19 @@ async def test_reset_in_another_worker_cannot_restore_inflight_history():
     assert store.histories[101] == []
 
 
-async def _feed_message(service: AssistantService, text: str, chat_type: str = "private"):
+async def _feed_message(
+    service: AssistantService, text: str, chat_type: str = "private", *, typing_failure=False
+):
     bot = Bot("123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk")
     bot.session = AsyncMock()
+    if typing_failure:
+
+        async def fail_typing(_bot, method, **_kwargs):
+            if isinstance(method, SendChatAction):
+                raise TelegramNetworkError(method=method, message="Сеть временно недоступна")
+            return True
+
+        bot.session.side_effect = fail_typing
     dispatcher = Dispatcher()
     dispatcher.include_router(create_router(service))
     message = Message(
@@ -269,6 +280,16 @@ async def _feed_message(service: AssistantService, text: str, chat_type: str = "
     )
     await dispatcher.feed_update(bot, Update(update_id=1, message=message))
     return [call.args[1] for call in bot.session.call_args_list]
+
+
+async def test_typing_failure_does_not_prevent_model_reply(service_fixture):
+    service, store, llm = service_fixture
+
+    calls = await _feed_message(service, "Вопрос", typing_failure=True)
+
+    assert [call.text for call in calls if isinstance(call, SendMessage)] == ["Первый ответ."]
+    assert llm.calls[0][0][-1] == {"role": "user", "content": "Вопрос"}
+    assert store.histories[101][-1] == HistoryMessage("assistant", "Первый ответ.")
 
 
 async def test_long_reply_is_sent_in_order_without_losing_characters():
