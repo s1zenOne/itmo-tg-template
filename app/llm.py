@@ -263,6 +263,7 @@ class OpenRouterChatClient:
                 for candidate in models:
                     started = time.monotonic()
                     outcome = "cancelled"
+                    logger.info("Начало вызова модели: id=%s model=%s", request_id, candidate)
                     try:
                         provider: dict[str, Any] = {
                             "require_parameters": True,
