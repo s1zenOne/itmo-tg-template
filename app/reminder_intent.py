@@ -86,7 +86,7 @@ def matches_reminder_request(
     if match is None:
         return False
     task = _task_text(match.group("task"))
-    if len(task) < 3 or task != _task_text(text) or _EXTRA_TIME.search(task):
+    if not task or task != _task_text(text) or _EXTRA_TIME.search(task):
         return False
     try:
         instant = datetime.fromisoformat(proposed)

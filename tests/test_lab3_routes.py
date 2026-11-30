@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
 import pytest
 
@@ -9,7 +10,8 @@ from app.agent import AgentService
 from app.agent_router import AgentRouter
 from app.config import Settings
 from app.llm import LLMResult, NativeToolCall
-from app.mcp_tools.contracts import WEATHER, WEEK_URI, tool_definitions
+from app.mcp_tools.contracts import REMINDER, WEATHER, WEEK_URI, tool_definitions
+from app.reminders import PreparedReminder
 
 NOW = datetime(2026, 10, 12, 6, tzinfo=UTC)
 
@@ -58,6 +60,44 @@ def week():
             for i in range(7)
         ],
     }
+
+
+async def test_schedule_reminder_accepts_short_task_and_preserves_confirmation():
+    call = NativeToolCall(
+        "call-1", REMINDER, json.dumps({"text": "КТ", "remind_at": "2026-10-13T17:00"})
+    )
+    agent = build("schedule", [LLMResult("", "test", "test", None, "test", tool_calls=(call,))])
+    action_id = UUID("12345678-1234-4321-a123-123456789012")
+    instant = datetime(2026, 10, 13, 14, tzinfo=UTC)
+    agent.store.prepare_reminder = AsyncMock(
+        return_value=PreparedReminder(
+            action_id, "КТ", instant, "Europe/Moscow", NOW + timedelta(minutes=5), "pending"
+        )
+    )
+    result = await agent.answer(5, 9, messages("Напомни завтра в 17 КТ"), 0.3)
+    agent.store.prepare_reminder.assert_awaited_once_with(5, 9, "КТ", instant, "Europe/Moscow")
+    assert result.confirmation == action_id
+    agent.mcp.call.assert_not_awaited()
+
+
+async def test_schedule_reminder_followup_requests_complete_message():
+    call = NativeToolCall(
+        "call-1",
+        REMINDER,
+        json.dumps({"text": "отправить отчёт", "remind_at": "2026-10-13T17:00"}),
+    )
+    agent = build("schedule", [LLMResult("", "test", "test", None, "test", tool_calls=(call,))])
+    agent.store.prepare_reminder = AsyncMock()
+    conversation = [
+        *messages("Напомни отправить отчёт"),
+        {"role": "assistant", "content": "Когда напомнить?"},
+        {"role": "user", "content": "завтра в 17:00"},
+    ]
+    result = await agent.answer(5, 9, conversation, 0.3)
+    assert "задачу и точные дату и время в одном сообщении" in result.text
+    assert "Напомни завтра в 18:30 отправить отчёт" in result.text
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
 
 
 async def test_schedule_current_week_reads_discovered_resource_and_all_seven_days():
