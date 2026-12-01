@@ -139,7 +139,7 @@ def _read_text(name: str, result: dict) -> str:
                 for place in result["options"]
             ]
             return (
-                "Найдено несколько городов. Уточните страну или область.\n"
+                "Найдено несколько городов. Укажите полное название и страну или область.\n"
                 + "\n".join(f"• {option}" for option in options)
                 + f"\nИсточник — {result['source']}."
             )

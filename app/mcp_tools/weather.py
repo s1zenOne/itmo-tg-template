@@ -102,6 +102,16 @@ def _normalized_name(value: str) -> str:
     return "".join(char for char in normalized if char.isalnum())
 
 
+def _matches_city_name(name: str, requested: str) -> bool:
+    # A shorter city name may refer to a longer name (Ростов / Ростов-на-Дону).
+    # Require a word boundary so Ростов does not match Ростовка or Ростовцево.
+    if _normalized_name(name) == _normalized_name(requested):
+        return True
+    name = unicodedata.normalize("NFKC", name).casefold()
+    requested = unicodedata.normalize("NFKC", requested).casefold().strip()
+    return bool(re.match(rf"^{re.escape(requested)}(?:\s|[-–—])", name))
+
+
 class OpenMeteoWeather:
     def __init__(self, session: aiohttp.ClientSession):
         self.session = session
@@ -155,9 +165,9 @@ class OpenMeteoWeather:
             if not places:
                 raise ToolError("weather_invalid_response")
 
-            requested = _normalized_name(city.split(",", 1)[0])
-            exact = [place for place in places if _normalized_name(place.name) == requested]
-            candidates = exact or places
+            requested = city.split(",", 1)[0].strip()
+            matches = [place for place in places if _matches_city_name(place.name, requested)]
+            candidates = matches or places
             options = {(place.name, place.country, place.admin1): place for place in candidates}
             if len(options) > 1:
                 return AmbiguousWeatherResult(

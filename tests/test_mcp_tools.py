@@ -170,6 +170,56 @@ async def test_weather_homonyms_return_regions_without_forecast():
     assert weather.session.get.call_count == 1
 
 
+async def test_weather_short_city_name_offers_expansions_without_prefix_matches():
+    weather = _weather(
+        _response(
+            200,
+            {
+                "generationtime_ms": 0.1,
+                "results": [
+                    dict(HELSINKI, name="Ростов", country="Украина", admin1="Сумская область"),
+                    dict(
+                        HELSINKI,
+                        name="Ростов-на-Дону",
+                        country="Россия",
+                        admin1="Ростовская область",
+                    ),
+                    dict(
+                        HELSINKI,
+                        name="Ростов Великий",
+                        country="Россия",
+                        admin1="Ярославская область",
+                    ),
+                    dict(HELSINKI, name="Ростовка", country="Россия", admin1="Омская область"),
+                ],
+            },
+        )
+    )
+    result = await weather.get_weather("Ростов")
+    assert result.status == "ambiguous"
+    assert [option.city for option in result.options] == [
+        "Ростов",
+        "Ростов-на-Дону",
+        "Ростов Великий",
+    ]
+    assert weather.session.get.call_count == 1
+
+
+async def test_weather_qualified_city_queries_forecast():
+    rostov = dict(HELSINKI, name="Ростов-на-Дону", country="Россия", admin1="Ростовская область")
+    weather = _weather(
+        _response(200, {"generationtime_ms": 0.1, "results": [rostov]}),
+        _response(200, FORECAST),
+    )
+    result = await weather.get_weather("Ростов-на-Дону, Россия")
+    assert result.status == "ok"
+    assert result.city == "Ростов-на-Дону"
+    assert (
+        weather.session.get.call_args_list[0].kwargs["params"]["name"] == "Ростов-на-Дону, Россия"
+    )
+    assert weather.session.get.call_count == 2
+
+
 @pytest.mark.parametrize("day, has_lesson", [("2026-12-31", True), ("2027-01-01", False)])
 async def test_schedule_day(tmp_path, day, has_lesson):
     lesson = {"start": "10:00", "end": "11:00", "title": "Алгоритмы", "location": "Ауд. 1"}
