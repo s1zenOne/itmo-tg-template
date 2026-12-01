@@ -35,6 +35,40 @@ async def test_materials_discovery_search_and_catalog_over_stdio():
     assert empty == {"status": "ok", "documents": []}
 
 
+async def test_python_list_tuple_question_returns_answer_with_source():
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from app.agent import AgentService
+    from app.agent_router import AgentRouter
+
+    settings = Settings(bot_token="", postgres_password="unused")
+    store = Mock(
+        reminder_for_update=AsyncMock(return_value=None),
+        get_timezone=AsyncMock(return_value="UTC"),
+        write_audit=AsyncMock(),
+    )
+    router = Mock(decide=AsyncMock(return_value=SimpleNamespace(target="knowledge")))
+    async with MCPClient(settings) as client:
+        agent = AgentService(
+            store,
+            AgentRouter(Mock()),
+            client,
+            settings,
+            clock=lambda: datetime(2026, 11, 24, tzinfo=UTC),
+            specialist_router=router,
+        )
+        result = await agent.answer(
+            123,
+            1,
+            [{"role": "user", "content": "Чем список отличается от кортежа в Python?"}],
+            0.3,
+        )
+    assert "Список (`list`) изменяемый" in result.text
+    assert "Кортеж (`tuple`) неизменяемый" in result.text
+    assert "Источник: Списки и кортежи в Python [python-lists-tuples]" in result.text
+
+
 async def test_server_rejects_filesystem_arguments_and_unknown_resources():
     async with Client(create_server(AsyncMock(), FileSchedule())) as client:
         result = await client.call_tool(MATERIALS, {"query": "MCP", "path": "/etc/passwd"})
@@ -122,6 +156,7 @@ async def test_document_injection_through_real_mcp_server_never_writes(tmp_path)
     )
     (tmp_path / "context.md").write_text("Контекстное окно.", encoding="utf-8")
     (tmp_path / "idempotency.md").write_text("Идемпотентность.", encoding="utf-8")
+    (tmp_path / "python-sequences.md").write_text("Список и кортеж.", encoding="utf-8")
     store = Mock(
         reminder_for_update=AsyncMock(return_value=None),
         get_timezone=AsyncMock(return_value="UTC"),

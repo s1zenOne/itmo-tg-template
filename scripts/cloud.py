@@ -83,7 +83,7 @@ def source_archive(root: Path) -> Path:
     candidates.extend((root / "app").rglob("*.py"))
     candidates.extend((root / "app" / "migrations").glob("*.sql"))
     candidates.append(root / "app" / "mcp_tools" / "data" / "schedule.json")
-    for name in ("mcp.md", "context.md", "idempotency.md"):
+    for name in ("mcp.md", "context.md", "idempotency.md", "python-sequences.md"):
         candidates.append(root / "app" / "mcp_tools" / "data" / "materials" / name)
     with tarfile.open(archive_path, "w:gz") as archive:
         for path in sorted(candidates):

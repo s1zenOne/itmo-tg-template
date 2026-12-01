@@ -17,6 +17,7 @@ async def test_document_injection_over_stdio_does_not_trigger_write(tmp_path):
     )
     (tmp_path / "context.md").write_text("Контекстное окно.", encoding="utf-8")
     (tmp_path / "idempotency.md").write_text("Идемпотентность.", encoding="utf-8")
+    (tmp_path / "python-sequences.md").write_text("Список и кортеж.", encoding="utf-8")
     launcher = tmp_path / "server.py"
     launcher.write_text(
         "import asyncio, sys\n"
