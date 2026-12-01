@@ -35,6 +35,60 @@ async def test_materials_discovery_search_and_catalog_over_stdio():
     assert empty == {"status": "ok", "documents": []}
 
 
+async def test_programming_question_returns_material_with_source_through_mcp():
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from app.agent import AgentService
+    from app.agent_router import AgentRouter
+    from app.llm import LLMResult, NativeToolCall
+    from app.supervisor import SpecialistRouter
+
+    settings = Settings(bot_token="", postgres_password="unused")
+    call = NativeToolCall(
+        "route",
+        "select_route",
+        json.dumps({"target": "knowledge", "reason": "учебный вопрос", "confidence": 0.9}),
+    )
+    llm = Mock(
+        generate=AsyncMock(
+            return_value=LLMResult("", "test/model", "test", None, "test", tool_calls=(call,))
+        )
+    )
+    store = Mock(
+        reminder_for_update=AsyncMock(return_value=None),
+        get_timezone=AsyncMock(return_value="Europe/Moscow"),
+        write_audit=AsyncMock(),
+        prepare_reminder=AsyncMock(),
+    )
+    async with MCPClient(settings) as client:
+        actual_call = client.call
+        client.call = AsyncMock(wraps=actual_call)
+        agent = AgentService(
+            store,
+            AgentRouter(llm),
+            client,
+            settings,
+            clock=lambda: datetime(2026, 10, 12, 6, tzinfo=UTC),
+            specialist_router=SpecialistRouter(llm),
+        )
+        reply = await agent.answer(
+            101,
+            1,
+            [
+                {"role": "system", "content": "Учебный помощник."},
+                {"role": "user", "content": "Чем список отличается от кортежа в Python?"},
+            ],
+            0.3,
+        )
+        assert [c.args[0] for c in client.call.await_args_list] == [MATERIALS]
+    assert "список изменяемый" in reply.text
+    assert "Кортеж неизменяемый" in reply.text
+    assert "Источник: Список и кортеж в Python [python-sequences]" in reply.text
+    store.prepare_reminder.assert_not_awaited()
+    llm.generate.assert_awaited_once()
+
+
 async def test_server_rejects_filesystem_arguments_and_unknown_resources():
     async with Client(create_server(AsyncMock(), FileSchedule())) as client:
         result = await client.call_tool(MATERIALS, {"query": "MCP", "path": "/etc/passwd"})
@@ -122,6 +176,7 @@ async def test_document_injection_through_real_mcp_server_never_writes(tmp_path)
     )
     (tmp_path / "context.md").write_text("Контекстное окно.", encoding="utf-8")
     (tmp_path / "idempotency.md").write_text("Идемпотентность.", encoding="utf-8")
+    (tmp_path / "python-sequences.md").write_text("Список и кортеж Python.", encoding="utf-8")
     store = Mock(
         reminder_for_update=AsyncMock(return_value=None),
         get_timezone=AsyncMock(return_value="UTC"),

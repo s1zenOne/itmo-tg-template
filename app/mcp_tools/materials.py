@@ -14,6 +14,7 @@ DOCUMENTS = (
     ("mcp-introduction", "MCP и инструменты", "mcp.md"),
     ("context-and-output", "Контекстное окно и структурированный вывод", "context.md"),
     ("idempotent-delivery", "Идемпотентность и доставка", "idempotency.md"),
+    ("python-sequences", "Список и кортеж в Python", "python-sequences.md"),
 )
 _STOPWORDS = frozenset(
     {
