@@ -33,10 +33,11 @@ from app.mcp_tools.contracts import (
     WEEK_URI,
     ToolError,
     WeekSchedule,
+    validate_arguments,
     validate_result,
 )
 from app.mcp_tools.weather import CONDITIONS
-from app.reminder_intent import verified_reminder_text
+from app.reminder_intent import parse_reminder_request, verified_reminder_text
 from app.reminders import PreparedReminder, ReminderError, get_user_zone, reminder_display_time
 from app.store import AuditDecision, PostgresStore
 from app.supervisor import (
@@ -904,6 +905,59 @@ class AgentService:
                 )
             if decision.action == "unavailable":
                 return failed(UNAVAILABLE_MESSAGE, "MCP-соединение недоступно.", validation="—")
+            if (
+                decision.action in {"clarify", "respond"}
+                and component == "schedule"
+                and not displayed
+            ):
+                original = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+                try:
+                    reminder = parse_reminder_request(original, context.now, context.timezone)
+                except ReminderError as exc:
+                    last_tool = REMINDER
+                    return failed(
+                        REMINDER_MESSAGES.get(exc.code, INVALID_ARGUMENTS),
+                        "Параметры напоминания не прошли проверку.",
+                    )
+                if reminder is not None:
+                    last_tool = REMINDER
+                    try:
+                        require_tool("schedule", REMINDER, self.mcp.tools)
+                    except ToolError:
+                        return failed(
+                            "Действие не разрешено для этого запроса.",
+                            "Политика доступа отклонила действие.",
+                            error_code="unauthorized",
+                        )
+                    if not self.mcp.available:
+                        return failed(
+                            UNAVAILABLE_MESSAGE,
+                            "MCP-соединение недоступно.",
+                            validation="пройдена",
+                            error_code="unavailable",
+                        )
+                    try:
+                        arguments = validate_arguments(
+                            REMINDER,
+                            {"text": reminder.text, "remind_at": reminder.remind_at.isoformat()},
+                        )
+                    except ToolError:
+                        return failed(
+                            INVALID_ARGUMENTS, "Параметры напоминания не прошли проверку."
+                        )
+                    summary = _arguments(REMINDER, arguments)
+                    return await self._prepare(
+                        owner_id,
+                        update_id,
+                        replace(
+                            decision,
+                            action="call_tool",
+                            name=REMINDER,
+                            arguments=arguments,
+                            timezone=reminder.timezone,
+                        ),
+                        summary,
+                    )
             if decision.action != "call_tool":
                 if displayed:
                     text = "\n\n".join(displayed)
