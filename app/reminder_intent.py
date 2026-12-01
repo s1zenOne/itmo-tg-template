@@ -52,7 +52,8 @@ _RELATIVE = (
 )
 _PREFIX = r"(?:пожалуйста[, ]+)?(?:напомни|напомните)(?:\s+мне)?\s+"
 _ABSOLUTE = re.compile(
-    rf"^{_PREFIX}(?P<date>{_DATE})\s+в\s+(?P<hour>\d{{1,2}})(?::(?P<minute>\d{{2}}))?"
+    rf"^{_PREFIX}(?:в(?:о)?\s+(?=(?:{'|'.join(_WEEKDAYS)})\s))?"
+    rf"(?P<date>{_DATE})\s+в\s+(?P<hour>\d{{1,2}})(?::(?P<minute>\d{{2}}))?"
     r"(?:\s+(?P<offset>utc[+-]\d{2}:\d{2}))?\s+(?P<task>.+)$",
     re.IGNORECASE,
 )

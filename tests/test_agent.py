@@ -415,6 +415,26 @@ async def test_reminder_followup_requires_complete_message_with_example():
     agent.mcp.call.assert_not_awaited()
 
 
+@pytest.mark.parametrize("hour,accepted", [(18, True), (19, False)])
+async def test_friday_reminder_checks_requested_time_before_preparation(hour, accepted):
+    task = "позвонить бабушке"
+    agent = agent_fixture(call(REMINDER, {"text": task, "remind_at": f"2026-10-16T{hour}:00"}))
+    instant = datetime(2026, 10, 16, 15, tzinfo=UTC)
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, task, instant, TIMEZONE, datetime(2026, 10, 12, 6, 5, tzinfo=UTC), "pending"
+    )
+    response = await agent.answer(
+        101, 71, messages("Напомни в пятницу в 18:00 позвонить бабушке"), 0.3
+    )
+    if accepted:
+        assert response.confirmation == ACTION
+        agent.store.prepare_reminder.assert_awaited_once_with(101, 71, task, instant, TIMEZONE)
+    else:
+        assert response.confirmation is None
+        agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("query", "task", "proposed", "instant"),
     [
