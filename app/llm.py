@@ -13,6 +13,7 @@ from typing import Any
 import aiohttp
 
 from app.config import OPENROUTER_API_BASE_URL, ConfigError, Settings, parse_openrouter_models
+from app.tracing import llm_metadata
 
 logger = logging.getLogger("app.llm")
 
@@ -197,6 +198,19 @@ def _parse_call(raw: object) -> NativeToolCall:
     return NativeToolCall(call_id, name, arguments)
 
 
+def _parse_usage(data: object) -> dict[str, int] | None:
+    usage_data = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage_data, dict):
+        return None
+    return {
+        key: usage_data[key]
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+        if isinstance(usage_data.get(key), int)
+        and not isinstance(usage_data[key], bool)
+        and usage_data[key] >= 0
+    }
+
+
 def _parse_result(data: object, request_id: str, *, with_tools: bool = False) -> LLMResult:
     if not isinstance(data, dict):
         raise LLMInvalidResponse
@@ -228,15 +242,7 @@ def _parse_result(data: object, request_id: str, *, with_tools: bool = False) ->
             raise LLMInvalidResponse
         calls = ()
     usage_data = data.get("usage")
-    usage = None
-    if isinstance(usage_data, dict):
-        usage = {
-            key: usage_data[key]
-            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-            if isinstance(usage_data.get(key), int)
-            and not isinstance(usage_data[key], bool)
-            and usage_data[key] >= 0
-        }
+    usage = _parse_usage(data)
     raw_cost = usage_data.get("cost") if isinstance(usage_data, dict) else None
     cost = (
         float(raw_cost)
@@ -372,7 +378,21 @@ class OpenRouterChatClient:
                             or (isinstance(data, dict) and "error" in data)
                         ):
                             _classify_error(status, data, headers, candidate)
-                        result = _parse_result(data, request_id, with_tools=bool(tools))
+                        try:
+                            result = _parse_result(data, request_id, with_tools=bool(tools))
+                        except LLMInvalidResponse as exc:
+                            # Capture only constrained, provider-reported metadata. Never keep
+                            # the raw failed response, content or tool arguments in the error.
+                            raw_model = data.get("model") if isinstance(data, dict) else None
+                            safe = llm_metadata(
+                                LLMResult("", raw_model, None, _parse_usage(data), request_id)
+                            )
+                            exc.model = safe["model_name"]
+                            exc.usage = {
+                                "prompt_tokens": safe["input_tokens"],
+                                "completion_tokens": safe["output_tokens"],
+                            }
+                            raise
                         outcome = "ok"
                         logger.info(
                             "Ответ модели: id=%s model=%s provider=%s tokens=%s",

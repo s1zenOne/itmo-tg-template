@@ -38,6 +38,12 @@ ERRORS = frozenset(
         "permanent",
         "internal_error",
         "not_found",
+        "api_error",
+        "invalid_response",
+        "free_pool_unavailable",
+        "account_quota",
+        "authorization",
+        "request_rejected",
     }
 )
 REQUEST_ID = re.compile(r"(?:[0-9a-f]{16}|[0-9a-f]{32})\Z")

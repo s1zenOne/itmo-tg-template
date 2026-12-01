@@ -376,6 +376,7 @@ class AgentService:
                                 self.clock(),
                                 "error",
                                 error_code=exc.code,
+                                **llm_metadata(exc),
                             )
                             await self.traces.close(trace_id, "error")
                         return await self._record(owner_id, request_id, started, now, outcome)
@@ -888,6 +889,7 @@ class AgentService:
                         self.clock(),
                         "error",
                         error_code=exc.code,
+                        **llm_metadata(exc),
                     )
                 return failed(exc.user_message, "Сервис модели не вернул решение.")
             if trace_id is not None:

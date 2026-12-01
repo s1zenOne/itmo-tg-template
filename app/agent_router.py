@@ -163,7 +163,7 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _reply(source: str, text: str) -> str:
+def _reply(source: str, text: str, result: LLMResult) -> str:
     clean = text.strip()
     lowered = " ".join(clean.casefold().split())
     instruction = " ".join(source.casefold().split())
@@ -173,9 +173,11 @@ def _reply(source: str, text: str) -> str:
         for fragment in re.split(r"[.!?\n]", instruction)
         if len(fragment.strip()) >= 32
     ):
-        raise RoutingError("private_content", PRIVATE_MESSAGE)
+        raise RoutingError("private_content", PRIVATE_MESSAGE, result=result)
     if not clean:
-        raise RoutingError("invalid_reply", "Модель вернула пустой ответ. Повторите запрос.")
+        raise RoutingError(
+            "invalid_reply", "Модель вернула пустой ответ. Повторите запрос.", result=result
+        )
     return clean
 
 
@@ -256,7 +258,7 @@ class AgentRouter:
             ),
         )
         if not result.tool_calls:
-            return RouteDecision("respond", result, text=_reply(instruction, result.text))
+            return RouteDecision("respond", result, text=_reply(instruction, result.text, result))
         if len(result.tool_calls) != 1:
             raise RoutingError(
                 "parallel_calls", "Модель предложила несколько действий сразу.", result=result
@@ -279,7 +281,7 @@ class AgentRouter:
                 and isinstance(question := args["question"], str)
                 and 1 <= len(question.strip()) <= 350
             ):
-                return RouteDecision("clarify", result, text=_reply(instruction, question))
+                return RouteDecision("clarify", result, text=_reply(instruction, question, result))
             raise RoutingError("invalid_arguments", INVALID_ARGUMENTS, result=result)
         if call.name == UNAVAILABLE:
             if not allowed and not after_read and args == {}:

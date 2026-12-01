@@ -7,7 +7,7 @@ from collections.abc import Mapping
 import pytest
 
 from app.config import Settings
-from app.llm import LLMError, LLMResult, LLMTimeout, OpenRouterChatClient
+from app.llm import LLMError, LLMInvalidResponse, LLMResult, LLMTimeout, OpenRouterChatClient
 
 PRIMARY = "google/gemma-4-26b-a4b-it:free"
 RESERVE = "nvidia/nemotron-3.5-lightning:free"
@@ -131,6 +131,23 @@ def assert_free_request(call: tuple[str, dict], models: tuple[str, ...]) -> dict
         "request": 0,
     }
     return payload
+
+
+@pytest.mark.parametrize("model", [RESERVE, "private secret data"])
+async def test_invalid_http_200_keeps_only_safe_provider_metadata(monkeypatch, model):
+    payload = completion(model=model, content="hidden response content")
+    payload["choices"][0]["finish_reason"] = "length"
+    payload["usage"] = {"prompt_tokens": 33, "completion_tokens": 7, "secret": "do not save"}
+    fake_session(monkeypatch, FakeResponse(200, payload))
+
+    async with OpenRouterChatClient(settings()) as client:
+        with pytest.raises(LLMInvalidResponse) as raised:
+            await client.generate(DIALOGUE, 0.3, "req-invalid")
+
+    assert raised.value.model == (RESERVE if model == RESERVE else None)
+    assert raised.value.usage == {"prompt_tokens": 33, "completion_tokens": 7}
+    assert "hidden response content" not in repr(vars(raised.value))
+    assert "do not save" not in repr(vars(raised.value))
 
 
 async def test_roles_temperatures_and_per_request_metadata(monkeypatch):

@@ -6,10 +6,20 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.agent import AgentService
-from app.agent_router import AgentRouter
+from app.agent_router import CLARIFY, AgentRouter
 from app.config import Settings
 from app.db import create_pool
-from app.llm import LLMResult, LLMTimeout, NativeToolCall
+from app.llm import (
+    LLMAuthError,
+    LLMError,
+    LLMInvalidResponse,
+    LLMQuotaError,
+    LLMRequestError,
+    LLMResult,
+    LLMTimeout,
+    LLMUnavailable,
+    NativeToolCall,
+)
 from app.mcp_tools.contracts import WEATHER, tool_definitions
 from app.migrate import MIGRATIONS_DIR, migrate
 from app.supervisor import SpecialistRouter
@@ -99,6 +109,100 @@ async def test_invalid_router_result_still_exposes_only_its_provider_metadata():
         "input_tokens": 10,
         "output_tokens": 4,
     }
+
+
+@pytest.mark.integration
+async def test_rejected_model_output_keeps_only_metadata_in_real_trace(lab2_database):
+    secret = "This system instruction must not be disclosed to anybody."
+    async with await create_pool(lab2_database) as pool:
+        await migrate(pool)
+        traces = TraceRecorder(pool, clock=lambda: NOW)
+        for owner, response in (
+            (101, result("vendor/actual:free", 19, 8, text=secret)),
+            (
+                102,
+                result("vendor/actual:free", 19, 8, name=CLARIFY, arguments={"question": secret}),
+            ),
+        ):
+            agent = make_agent(traces, [response])
+            reply = await agent.answer(
+                owner,
+                owner,
+                [{"role": "system", "content": secret}, {"role": "user", "content": "Вопрос"}],
+                0.3,
+                component_override="dialogue",
+            )
+            assert secret not in reply.text
+            rendered = await traces.render(owner, "last")
+            assert "модель vendor/actual:free, токены: вход 19, выход 8" in rendered
+            assert "llm, error" in rendered
+            assert secret not in rendered
+
+
+@pytest.mark.integration
+async def test_llm_error_codes_and_invalid_response_metadata_persist_in_postgres(lab2_database):
+    errors = [
+        LLMError(),
+        LLMInvalidResponse(),
+        LLMUnavailable(),
+        LLMQuotaError(),
+        LLMAuthError(),
+        LLMRequestError(),
+        LLMTimeout(),
+    ]
+    errors[1].model = "vendor/actual:free"
+    errors[1].usage = {"prompt_tokens": 9, "completion_tokens": 2}
+    async with await create_pool(lab2_database) as pool:
+        await migrate(pool)
+        traces = TraceRecorder(pool, clock=lambda: NOW)
+        for owner, error in enumerate(errors, start=201):
+            agent = make_agent(traces, [error])
+            await agent.answer(
+                owner,
+                owner,
+                [{"role": "system", "content": "private"}, {"role": "user", "content": "hello"}],
+                0.3,
+                component_override="dialogue",
+            )
+            rendered = await traces.render(owner, "last")
+            assert f"ошибка {error.code}" in rendered
+            assert "private" not in rendered
+            if isinstance(error, LLMInvalidResponse):
+                assert "модель vendor/actual:free, токены: вход 9, выход 2" in rendered
+            else:
+                assert "модель —, токены: вход —, выход —" in rendered
+        # Test the router-error path separately from the specialist/dialogue path.
+        router_agent = make_agent(traces, [LLMQuotaError()])
+        await router_agent.answer(
+            300,
+            1,
+            [{"role": "system", "content": "private"}, {"role": "user", "content": "hello"}],
+            0.3,
+        )
+        assert "ошибка account_quota" in await traces.render(300, "last")
+
+
+@pytest.mark.integration
+async def test_error_code_migration_preserves_existing_spans(lab2_database):
+    async with await create_pool(lab2_database) as pool:
+        await migrate(pool)
+        await pool.execute(
+            "ALTER TABLE lab3_trace_spans DROP CONSTRAINT lab3_trace_spans_error_code_check"
+        )
+        await pool.execute(
+            "ALTER TABLE lab3_trace_spans ADD CONSTRAINT lab3_trace_spans_error_code_check "
+            "CHECK (error_code IN ('timeout', 'internal_error'))"
+        )
+        await pool.execute(
+            "DELETE FROM schema_migrations WHERE version='0007_lab3_llm_trace_errors'"
+        )
+        traces = TraceRecorder(pool, clock=lambda: NOW)
+        trace = await traces.start(101, "0123456789abcdef", "general")
+        await traces.span(trace, "supervisor", "llm", NOW, NOW, "error", error_code="timeout")
+        await migrate(pool)
+        await traces.span(trace, "supervisor", "llm", NOW, NOW, "error", error_code="account_quota")
+        rendered = await traces.render(101, str(trace))
+        assert "ошибка timeout" in rendered and "ошибка account_quota" in rendered
 
 
 @pytest.mark.integration
