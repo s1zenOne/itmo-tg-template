@@ -1,9 +1,16 @@
 """Fail-closed verification that a reminder proposal is grounded in the request."""
 
 import re
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 
-from app.reminders import ReminderError, reminder_display_time
+from app.reminders import (
+    ReminderError,
+    get_user_zone,
+    normalize_reminder_text,
+    normalize_reminder_time,
+    reminder_display_time,
+)
 
 _WEEKDAYS = {
     "понедельник": 0,
@@ -109,67 +116,98 @@ def relative_reminder_time(query: str, now: datetime) -> datetime | None:
         return None
 
 
+@dataclass(frozen=True)
+class ParsedReminder:
+    text: str
+    remind_at: datetime
+    timezone: str
+
+
+def parse_reminder_request(
+    query: str, now: datetime, timezone: str | None
+) -> ParsedReminder | None:
+    """Parse only a complete unambiguous user request using a trusted clock and zone.
+
+    Unsupported or ambiguous wording returns None. A recognized request with an
+    invalid/missing zone, non-existent or ambiguous wall time, or past time raises
+    ReminderError so callers can ask for the specific missing information.
+    """
+    original = query.strip()
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ReminderError("invalid_time")
+    if any(char in original for char in '?«»"“”') or re.search(
+        r"\b(?:не|нет|без|кроме|not|except)\b", original, re.IGNORECASE
+    ):
+        return None
+
+    relative = _relative_match(original)
+    if relative is not None:
+        if timezone is None:
+            raise ReminderError("timezone_required")
+        get_user_zone(timezone)
+        instant = relative_reminder_time(original, now)
+        if instant is None:
+            return None
+        return ParsedReminder(normalize_reminder_text(relative.group("task")), instant, timezone)
+
+    match = _ABSOLUTE.fullmatch(original)
+    if (
+        match is None
+        or not _task_text(match.group("task"))
+        or _EXTRA_TIME.search(match.group("task"))
+    ):
+        return None
+    raw_offset = match.group("offset")
+    request_zone = raw_offset.upper() if raw_offset else timezone
+    if request_zone is None:
+        raise ReminderError("timezone_required")
+    current = reminder_display_time(now, request_zone)
+    marker = re.sub(r"^в\s+", "", match.group("date").casefold())
+    try:
+        if marker in {"сегодня", "завтра", "послезавтра"}:
+            days = {"сегодня": 0, "завтра": 1, "послезавтра": 2}[marker]
+            target = current.date() + timedelta(days=days)
+        elif marker in _WEEKDAYS:
+            target = current.date() + timedelta(days=(_WEEKDAYS[marker] - current.weekday()) % 7)
+        elif "-" in marker:
+            target = date.fromisoformat(marker)
+        elif "." in marker:
+            target = datetime.strptime(marker, "%d.%m.%Y").date()
+        else:
+            day, month = marker.split()
+            target = date(current.year, _MONTHS[month], int(day))
+            # A past day/month without a year does not unambiguously mean next year.
+            if target < current.date():
+                raise ReminderError("past")
+        local = datetime.combine(
+            target, time(int(match.group("hour")), int(match.group("minute") or 0))
+        )
+        value = local.isoformat() + (raw_offset[3:] if raw_offset else "")
+        # A previously normalized fixed offset is a display zone, not an IANA zone.
+        zone = None if timezone and re.fullmatch(r"UTC[+-]\d{2}:\d{2}", timezone) else timezone
+        instant, display_zone = normalize_reminder_time(value, zone, now=now)
+    except ReminderError:
+        raise
+    except (ValueError, KeyError, OverflowError):
+        raise ReminderError("invalid_time") from None
+    return ParsedReminder(normalize_reminder_text(match.group("task")), instant, display_zone)
+
+
 def matches_reminder_request(
     query: str, text: str, proposed: str, now: datetime, zone: str
 ) -> bool:
-    original = query.strip()
-    if any(char in original for char in '?«»"“”'):
-        return False
-    if re.search(r"\b(?:не|нет|без|кроме|not|except)\b", original, re.IGNORECASE):
-        return False
-    match = _ABSOLUTE.fullmatch(original)
-    relative = False
-    if match is None:
-        match = _relative_match(original)
-        relative = True
-    if match is None:
-        return False
-    task = _task_text(match.group("task"))
-    if not task or task != _task_text(text) or _EXTRA_TIME.search(task):
-        return False
     try:
+        parsed = parse_reminder_request(query, now, zone)
+        if parsed is None or _task_text(parsed.text) != _task_text(text):
+            return False
         instant = datetime.fromisoformat(proposed)
         if instant.tzinfo is None or now.tzinfo is None:
             return False
-        local = reminder_display_time(instant, zone)
-        current = reminder_display_time(now, zone)
-        if relative:
-            expected = relative_reminder_time(original, now)
-            if expected is None:
-                return False
+        expected = parsed.remind_at
+        if _relative_match(query.strip()) is not None:
             # Minute-level proposals are accepted when the user's request has minute precision.
             return instant.astimezone(UTC) in {expected, expected.replace(second=0, microsecond=0)}
-        hour = int(match.group("hour"))
-        minute = int(match.group("minute") or 0)
-        offset = match.group("offset")
-        if offset is not None:
-            specified = datetime.fromisoformat(f"2000-01-01T00:00:00{offset[3:]}").utcoffset()
-            if local.utcoffset() != specified:
-                return False
-        if (local.hour, local.minute, local.second, local.microsecond) != (hour, minute, 0, 0):
-            return False
-        marker = re.sub(r"^в\s+", "", match.group("date").casefold())
-        if marker in {"сегодня", "завтра", "послезавтра"}:
-            days = {"сегодня": 0, "завтра": 1, "послезавтра": 2}[marker]
-            expected_date = current.date() + timedelta(days=days)
-        elif marker in _WEEKDAYS:
-            days = (_WEEKDAYS[marker] - current.weekday()) % 7
-            # For the current weekday accept a future time today, but do not
-            # guess that a passed time refers to the same weekday next week.
-            if days == 0 and instant.astimezone(UTC) <= now.astimezone(UTC):
-                return False
-            expected_date = current.date() + timedelta(days=days)
-        elif "-" in marker:
-            expected_date = date.fromisoformat(marker)
-        elif "." in marker:
-            expected_date = datetime.strptime(marker, "%d.%m.%Y").date()
-        else:
-            day, month = marker.split()
-            expected_date = date(current.year, _MONTHS[month], int(day))
-            # A past date without a year does not unambiguously mean next year.
-            if expected_date < current.date():
-                return False
-        return local.date() == expected_date
+        return instant.astimezone(UTC) == expected.astimezone(UTC)
     except (ValueError, TypeError, KeyError, OverflowError, ReminderError):
         return False
 

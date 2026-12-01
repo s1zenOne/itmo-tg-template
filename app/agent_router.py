@@ -21,10 +21,9 @@ from app.mcp_tools.contracts import (
     WeatherInput,
     validate_arguments,
 )
-from app.reminder_intent import relative_reminder_time
+from app.reminder_intent import parse_reminder_request, verified_reminder_text
 from app.reminders import (
     ReminderError,
-    get_user_zone,
     normalize_reminder_time,
     reminder_display_time,
 )
@@ -51,6 +50,10 @@ REMINDER_MESSAGES = {
     "past": "Время напоминания уже прошло. Укажите будущее время.",
     "invalid_time": "Укажите точную дату и время напоминания.",
     "invalid_text": "Укажите текст напоминания длиной от 1 до 500 символов.",
+    "intent_mismatch": (
+        "Отправьте напоминание целиком: укажите задачу и точные дату и время "
+        "в одном сообщении. Например: «Напомни завтра в 18:30 отправить отчёт»."
+    ),
     "ambiguous_time": "В этот день часы переводятся и указанное время повторяется. Уточните время.",
     "nonexistent_time": "Такого локального времени нет из-за перевода часов. Укажите другое время.",
     "invalid_timezone": "Укажите имя зоны IANA, например /timezone Europe/Moscow.",
@@ -189,14 +192,18 @@ def _reply(source: str, text: str, result: LLMResult) -> str:
     return clean
 
 
-def _timestamp(value: str, query: str, context: RouteContext) -> tuple[str, str]:
+def _timestamp(value: str, query: str, context: RouteContext, text: str) -> tuple[str, str]:
     parsed = datetime.fromisoformat(value)
-    relative = relative_reminder_time(query, context.now)
-    if relative is not None:
-        if context.timezone is None:
-            raise ReminderError("timezone_required")
-        get_user_zone(context.timezone)
-        return relative.isoformat(), context.timezone
+    requested = parse_reminder_request(query, context.now, context.timezone)
+    if requested is not None:
+        if (
+            verified_reminder_text(
+                query, text, requested.remind_at.isoformat(), context.now, requested.timezone
+            )
+            is None
+        ):
+            raise ReminderError("intent_mismatch")
+        return requested.remind_at.isoformat(), requested.timezone
     explicit_offsets = set()
     for match in _OFFSET_TEXT.finditer(query):
         offset = match.group()
@@ -310,7 +317,7 @@ class AgentRouter:
             timezone = None
             if call.name == REMINDER:
                 arguments["remind_at"], timezone = _timestamp(
-                    arguments["remind_at"], query, context
+                    arguments["remind_at"], query, context, arguments["text"]
                 )
                 arguments = validate_arguments(call.name, arguments)
         except ValidationError:

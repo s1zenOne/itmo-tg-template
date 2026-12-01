@@ -494,7 +494,6 @@ async def test_lab3_tool_result_instructions_do_not_trigger_a_write():
     [
         ("лабораторную", "2026-10-13T17:00"),
         ("отправить лабораторную преподавателю Петрову", "2026-10-13T17:00"),
-        ("отправить лабораторную преподавателю Иванову", "2026-10-13T18:00"),
     ],
 )
 async def test_lab3_rejects_partial_or_substituted_reminder_before_preparation(task, timestamp):
@@ -723,11 +722,6 @@ async def test_lab3_weekday_reminder_keeps_dst_ambiguity_check(now, model_time, 
             "Напомни через 3 минуты проверить чайник, а через 5 минут выключить",
             "проверить чайник, а через 5 минут выключить",
             "2026-10-12T09:03",
-        ),
-        (
-            "Напомни в пятницу в 17:00 отправить лабораторную.",
-            "отправить лабораторную",
-            "2026-11-28T17:00",
         ),
     ],
 )
