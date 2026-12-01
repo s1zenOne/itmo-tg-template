@@ -40,6 +40,7 @@ from app.reminder_intent import verified_reminder_text
 from app.reminders import PreparedReminder, ReminderError, get_user_zone, reminder_display_time
 from app.store import AuditDecision, PostgresStore
 from app.supervisor import (
+    SPECIALIST_INSTRUCTIONS,
     AgentRequest,
     AgentResult,
     EmptyFacts,
@@ -800,6 +801,15 @@ class AgentService:
         used_tools: list[str] | None = None,
     ) -> _Outcome:
         transcript: list[dict[str, Any]] = list(messages)
+        role_instruction = SPECIALIST_INSTRUCTIONS.get(component)
+        if role_instruction:
+            if transcript and transcript[0].get("role") == "system":
+                transcript[0] = {
+                    **transcript[0],
+                    "content": f"{transcript[0]['content']}\n\n{role_instruction}",
+                }
+            else:
+                transcript.insert(0, {"role": "system", "content": role_instruction})
         displayed: list[str] = []
         last_tool = None
         summary = "—"

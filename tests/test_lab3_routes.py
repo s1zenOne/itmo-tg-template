@@ -10,7 +10,7 @@ from app.agent import AgentService
 from app.agent_router import AgentRouter
 from app.config import Settings
 from app.llm import LLMResult, NativeToolCall
-from app.mcp_tools.contracts import REMINDER, WEATHER, WEEK_URI, tool_definitions
+from app.mcp_tools.contracts import REMINDER, SCHEDULE, WEATHER, WEEK_URI, tool_definitions
 from app.reminders import PreparedReminder
 
 NOW = datetime(2026, 10, 12, 6, tzinfo=UTC)
@@ -185,3 +185,68 @@ async def test_model_cannot_supply_coordinates_even_if_server_accepts_them():
     schemas = agent.router.llm.generate.await_args.kwargs["tools"]
     weather = next(item for item in schemas if item["function"]["name"] == WEATHER)
     assert set(weather["function"]["parameters"]["properties"]) == {"city"}
+
+
+@pytest.mark.parametrize(
+    ("target", "query", "tool", "arguments", "tool_result", "role", "other_role"),
+    [
+        (
+            "schedule",
+            "Какие пары завтра?",
+            SCHEDULE,
+            {"date": "2026-10-13"},
+            {"status": "ok", "date": "2026-10-13", "lessons": [], "source": "Учебное расписание"},
+            "Ты Schedule Agent:",
+            "Ты Lifestyle Agent:",
+        ),
+        (
+            "lifestyle",
+            "Какая погода в Казани?",
+            WEATHER,
+            {"city": "Казань"},
+            {
+                "status": "ok",
+                "city": "Казань",
+                "country": "Россия",
+                "region": "Татарстан",
+                "temperature_c": 10.0,
+                "conditions": "ясно",
+                "wind_speed": 8.0,
+                "wind_unit": "km/h",
+                "observed_at": "2026-10-12T08:55:00+03:00",
+                "timezone": "Europe/Moscow",
+                "source": "Open-Meteo",
+            },
+            "Ты Lifestyle Agent:",
+            "Ты Schedule Agent:",
+        ),
+    ],
+)
+async def test_specialist_sends_distinct_instruction_and_scoped_tools(
+    target, query, tool, arguments, tool_result, role, other_role
+):
+    call = NativeToolCall("call-1", tool, json.dumps(arguments))
+    agent = build(
+        target,
+        [
+            LLMResult("", "test", "test", None, "test", tool_calls=(call,)),
+            LLMResult("Готово.", "test", "test", None, "test"),
+        ],
+    )
+    agent.mcp.call.return_value = tool_result
+    original_messages = messages(query)
+
+    await agent.answer(5, 9, original_messages, 0.3)
+
+    assert agent.router.llm.generate.await_count == 2
+    for model_call in agent.router.llm.generate.await_args_list:
+        system = model_call.args[0][0]["content"]
+        assert "Учебный помощник." in system
+        assert role in system and other_role not in system
+        exposed = {item["function"]["name"] for item in model_call.kwargs["tools"]}
+        assert tool in exposed
+        assert ({SCHEDULE, REMINDER, WEATHER} & exposed) <= (
+            {SCHEDULE, REMINDER} if target == "schedule" else {WEATHER}
+        )
+    assert original_messages == messages(query)
+    agent.mcp.call.assert_awaited_once_with(tool, arguments)

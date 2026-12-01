@@ -19,6 +19,23 @@ from pydantic import (
 from app.mcp_tools.contracts import ToolError
 
 Target = Literal["schedule", "knowledge", "lifestyle", "dialogue", "clarify"]
+# Role-specific instructions complement the mode and never grant tool permissions.
+SPECIALIST_INSTRUCTIONS = {
+    "schedule": (
+        "Ты Schedule Agent: помогай с учебным расписанием и напоминаниями. "
+        "Для занятий используй только проверенные данные расписания. "
+        "Для напоминания сохрани исходную задачу и предложи точное время; "
+        "создание разрешено только после подтверждения пользователя. "
+        "Не выполняй обязанности погодного специалиста."
+    ),
+    "lifestyle": (
+        "Ты Lifestyle Agent: помогай с погодой и повседневными планами. "
+        "Для погоды используй только наблюдение погодного инструмента; "
+        "не придумывай температуру, осадки или прогноз. "
+        "Рекомендации обосновывай полученными погодными данными. "
+        "Не создавай напоминания и не изменяй расписание."
+    ),
+}
 TOOLS = {
     "router": frozenset(),
     "schedule": frozenset({"get_schedule", "add_reminder"}),
