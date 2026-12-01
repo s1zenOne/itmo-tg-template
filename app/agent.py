@@ -52,7 +52,7 @@ from app.supervisor import (
     require_resource,
     require_tool,
 )
-from app.tracing import ERRORS, TraceRecorder
+from app.tracing import ERRORS, TraceRecorder, llm_metadata
 
 logger = logging.getLogger("app.agent")
 
@@ -345,15 +345,24 @@ class AgentService:
             if self.traces is not None:
                 trace_id = await self.traces.start(owner_id, request_uuid, "unknown")
             route_started = self.clock()
+            route_responses = []
             query = next(m["content"] for m in reversed(messages) if m["role"] == "user")
             if self.specialist_router is not None:
                 if component_override == "dialogue":
                     component = "dialogue"
                 else:
                     try:
-                        decision = await self.specialist_router.decide(
-                            query, request_id, messages[1:-1]
-                        )
+                        if trace_id is not None:
+                            decision = await self.specialist_router.decide(
+                                query,
+                                request_id,
+                                messages[1:-1],
+                                on_response=route_responses.append,
+                            )
+                        else:
+                            decision = await self.specialist_router.decide(
+                                query, request_id, messages[1:-1]
+                            )
                     except LLMError as exc:
                         outcome = _Outcome(
                             AgentReply(exc.user_message), "отказ", "Сервис модели недоступен."
@@ -375,14 +384,16 @@ class AgentService:
                 await self.traces.set_route(
                     trace_id, "general" if component == "dialogue" else (component or "unknown")
                 )
-                await self.traces.span(
-                    trace_id,
-                    "router",
-                    "route",
-                    route_started,
-                    self.clock(),
-                    "clarify" if component == "clarify" else "ok",
-                )
+                if self.specialist_router is not None and component_override != "dialogue":
+                    await self.traces.span(
+                        trace_id,
+                        "router",
+                        "route",
+                        route_started,
+                        self.clock(),
+                        "clarify" if component == "clarify" else "ok",
+                        **(llm_metadata(route_responses[-1]) if route_responses else {}),
+                    )
             request = AgentRequest(
                 request_id=request_uuid,
                 trace_id=trace_id or uuid4(),
@@ -836,6 +847,7 @@ class AgentService:
             )
 
         while True:
+            model_started = self.clock()
             try:
                 decision = await self.router.decide(
                     transcript,
@@ -849,6 +861,16 @@ class AgentService:
                     context=context,
                 )
             except RoutingError as exc:
+                if trace_id is not None and exc.result is not None:
+                    await self.traces.span(
+                        trace_id,
+                        component if component in {"schedule", "lifestyle"} else "supervisor",
+                        "llm",
+                        model_started,
+                        self.clock(),
+                        "error",
+                        **llm_metadata(exc.result),
+                    )
                 if exc.code == "parallel_calls" and exc.result is not None:
                     count = sum(call.name in TOOL_REASONS for call in exc.result.tool_calls)
                     if len(displayed) + count > MAX_MCP_CALLS:
@@ -857,7 +879,27 @@ class AgentService:
                     last_tool = exc.name
                 return failed(exc.user_message, "Предложение модели отклонено проверкой.")
             except LLMError as exc:
+                if trace_id is not None:
+                    await self.traces.span(
+                        trace_id,
+                        component if component in {"schedule", "lifestyle"} else "supervisor",
+                        "llm",
+                        model_started,
+                        self.clock(),
+                        "error",
+                        error_code=exc.code,
+                    )
                 return failed(exc.user_message, "Сервис модели не вернул решение.")
+            if trace_id is not None:
+                await self.traces.span(
+                    trace_id,
+                    component if component in {"schedule", "lifestyle"} else "supervisor",
+                    "llm",
+                    model_started,
+                    self.clock(),
+                    "ok",
+                    **llm_metadata(decision.result),
+                )
             if decision.action == "unavailable":
                 return failed(UNAVAILABLE_MESSAGE, "MCP-соединение недоступно.", validation="—")
             if decision.action != "call_tool":

@@ -23,7 +23,7 @@ COMPONENTS = frozenset(
     {"supervisor", "router", "schedule", "knowledge", "lifestyle", "briefing", "telegram", "mcp"}
 )
 OPERATIONS = frozenset(
-    {"request", "route", "execute", "tool", "resource", "prepare", "send", "confirm"}
+    {"request", "route", "execute", "tool", "resource", "prepare", "send", "confirm", "llm"}
 )
 STATUSES = frozenset({"ok", "error", "clarify", "missed"})
 TOOLS = frozenset({"get_schedule", "add_reminder", "get_weather", "search_materials"})
@@ -41,6 +41,26 @@ ERRORS = frozenset(
     }
 )
 REQUEST_ID = re.compile(r"(?:[0-9a-f]{16}|[0-9a-f]{32})\Z")
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:-]{0,95}\Z")
+
+
+def llm_metadata(result) -> dict:
+    """Keep only constrained provider metadata, never prompts or replies."""
+    model = getattr(result, "model", None)
+    if not isinstance(model, str) or MODEL_NAME.fullmatch(model) is None:
+        model = None
+    usage = getattr(result, "usage", None)
+    usage = usage if isinstance(usage, dict) else {}
+
+    def count(name: str) -> int | None:
+        value = usage.get(name)
+        return value if type(value) is int and 0 <= value <= 2**31 - 1 else None
+
+    return {
+        "model_name": model,
+        "input_tokens": count("prompt_tokens"),
+        "output_tokens": count("completion_tokens"),
+    }
 
 
 def _uuid(value: UUID | str) -> UUID:
@@ -112,6 +132,9 @@ class TraceRecorder:
         error_code: str | None = None,
         *,
         parent_span_id: UUID | str | None = None,
+        model_name: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
     ) -> UUID:
         trace_id = _uuid(trace_id)
         parent = _uuid(parent_span_id) if parent_span_id is not None else trace_id
@@ -123,6 +146,15 @@ class TraceRecorder:
             raise ValueError("invalid tool")
         if error_code is not None and error_code not in ERRORS:
             error_code = "internal_error"
+        if model_name is not None and (
+            not isinstance(model_name, str) or MODEL_NAME.fullmatch(model_name) is None
+        ):
+            raise ValueError("invalid model metadata")
+        if any(
+            value is not None and (type(value) is not int or not 0 <= value <= 2**31 - 1)
+            for value in (input_tokens, output_tokens)
+        ):
+            raise ValueError("invalid token metadata")
         started, finished = _time(started_at), _time(finished_at)
         if finished < started:
             raise ValueError("invalid duration")
@@ -130,8 +162,9 @@ class TraceRecorder:
         inserted = await self.pool.fetchval(
             """INSERT INTO lab3_trace_spans
                 (span_id, trace_id, parent_span_id, component, operation, started_at,
-                 finished_at, status, tool_name, error_code)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+                 finished_at, status, tool_name, model_name, input_tokens, output_tokens,
+                 error_code)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
                 WHERE EXISTS (SELECT 1 FROM lab3_trace_spans p
                               WHERE p.span_id = $3 AND p.trace_id = $2)
                 RETURNING span_id""",
@@ -144,6 +177,9 @@ class TraceRecorder:
             finished,
             status,
             tool_name,
+            model_name,
+            input_tokens,
+            output_tokens,
             error_code,
         )
         if inserted is None:
@@ -189,7 +225,8 @@ class TraceRecorder:
         if trace is None:
             return "Трасса не найдена."
         spans = await self.pool.fetch(
-            """SELECT component, operation, status, started_at, finished_at, tool_name, error_code
+            """SELECT component, operation, status, started_at, finished_at, tool_name, error_code,
+                      model_name, input_tokens, output_tokens
                FROM lab3_trace_spans WHERE trace_id = $1 ORDER BY started_at, span_id""",
             trace["trace_id"],
         )
@@ -201,8 +238,16 @@ class TraceRecorder:
                 duration = f"{round(elapsed.total_seconds() * 1000)} мс"
             tool = f", инструмент {item['tool_name']}" if item["tool_name"] else ""
             error = f", ошибка {item['error_code']}" if item["error_code"] else ""
+            model = ""
+            if item["operation"] == "llm" or (
+                item["component"] == "router" and item["operation"] == "route"
+            ):
+                name = item["model_name"] or "—"
+                prompt = item["input_tokens"] if item["input_tokens"] is not None else "—"
+                completion = item["output_tokens"] if item["output_tokens"] is not None else "—"
+                model = f", модель {name}, токены: вход {prompt}, выход {completion}"
             lines.append(
                 f"• {item['component']}: {item['operation']}, {item['status']}, "
-                f"{duration}{tool}{error}"
+                f"{duration}{tool}{error}{model}"
             )
         return "\n".join(lines)

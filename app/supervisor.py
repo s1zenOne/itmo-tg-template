@@ -1,6 +1,7 @@
 """Validated routing and least-privilege access to discovered MCP capabilities."""
 
 import json
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -16,6 +17,7 @@ from pydantic import (
     field_validator,
 )
 
+from app.llm import LLMResult
 from app.mcp_tools.contracts import ToolError
 
 Target = Literal["schedule", "knowledge", "lifestyle", "dialogue", "clarify"]
@@ -155,7 +157,12 @@ class SpecialistRouter:
         self.llm = llm
 
     async def decide(
-        self, text: str, request_id: str, history: list[dict] | None = None
+        self,
+        text: str,
+        request_id: str,
+        history: list[dict] | None = None,
+        *,
+        on_response: Callable[[LLMResult], None] | None = None,
     ) -> RouteDecision:
         schema = RouteDecision.model_json_schema()
         function = {
@@ -193,6 +200,8 @@ class SpecialistRouter:
                 request_id,
                 tools=[function],
             )
+            if on_response is not None:
+                on_response(response)
             if len(response.tool_calls) != 1 or response.tool_calls[0].name != "select_route":
                 raise ValueError
             pairs = json.loads(response.tool_calls[0].arguments, object_pairs_hook=_unique_pairs)
