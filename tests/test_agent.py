@@ -539,6 +539,214 @@ async def test_lab3_full_reminder_is_prepared_for_confirmation_with_trusted_owne
     agent.mcp.call.assert_not_awaited()
 
 
+async def test_lab3_friday_reminder_from_screenshot_prepares_exact_request():
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "отправить лабораторную", "remind_at": "2026-11-27T17:00"})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    now = datetime(2026, 11, 24, 14, 24, 25, 114269, tzinfo=UTC)
+    agent.clock = lambda: now
+    instant = datetime(2026, 11, 27, 14, tzinfo=UTC)
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, "отправить лабораторную.", instant, TIMEZONE, now, "pending"
+    )
+
+    result = await agent.answer(
+        101, 71, messages("Напомни в пятницу в 17:00 отправить лабораторную."), 0.3
+    )
+
+    agent.store.prepare_reminder.assert_awaited_once_with(
+        101, 71, "отправить лабораторную.", instant, TIMEZONE
+    )
+    assert result.confirmation == ACTION
+    agent.store.confirm_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+async def test_lab3_same_weekday_future_reminder_is_prepared_today():
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "отправить лабораторную", "remind_at": "2026-11-27T17:00"})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    now = datetime(2026, 11, 27, 10, tzinfo=UTC)
+    agent.clock = lambda: now
+    instant = datetime(2026, 11, 27, 14, tzinfo=UTC)
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, "отправить лабораторную.", instant, TIMEZONE, now, "pending"
+    )
+
+    result = await agent.answer(
+        101, 71, messages("Напомни в пятницу в 17:00 отправить лабораторную."), 0.3
+    )
+
+    agent.store.prepare_reminder.assert_awaited_once_with(
+        101, 71, "отправить лабораторную.", instant, TIMEZONE
+    )
+    assert result.confirmation == ACTION
+    agent.store.confirm_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+async def test_lab3_past_same_weekday_does_not_assume_next_week():
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "отправить лабораторную", "remind_at": "2026-12-04T17:00"})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    agent.clock = lambda: datetime(2026, 11, 27, 16, tzinfo=UTC)
+
+    result = await agent.answer(
+        101, 71, messages("Напомни в пятницу в 17:00 отправить лабораторную."), 0.3
+    )
+
+    assert result.confirmation is None
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+@pytest.mark.parametrize("model_time", ["2026-10-12T09:03", "2026-10-12T09:05", "2026-10-12T08:55"])
+async def test_lab3_relative_reminder_uses_trusted_time_not_model_estimate(model_time):
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "проверить чайник", "remind_at": model_time})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    now = datetime(2026, 10, 12, 6, 0, 42, 312787, tzinfo=UTC)
+    agent.clock = lambda: now
+    instant = datetime(2026, 10, 12, 6, 3, 42, 312787, tzinfo=UTC)
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, "проверить чайник", instant, TIMEZONE, now, "pending"
+    )
+
+    result = await agent.answer(101, 71, messages("Напомни через 3 минуты проверить чайник"), 0.3)
+
+    agent.store.prepare_reminder.assert_awaited_once_with(
+        101, 71, "проверить чайник", instant, TIMEZONE
+    )
+    assert result.confirmation == ACTION
+    agent.store.confirm_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+async def test_lab3_relative_reminder_crosses_dst_using_elapsed_time():
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    # This wall time does not exist when New York switches to summer time.
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "проверить чайник", "remind_at": "2026-03-08T02:02"})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    now = datetime(2026, 3, 8, 6, 59, 50, tzinfo=UTC)
+    agent.clock = lambda: now
+    agent.store.get_timezone.return_value = "America/New_York"
+    instant = datetime(2026, 3, 8, 7, 2, 50, tzinfo=UTC)
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, "проверить чайник", instant, "America/New_York", now, "pending"
+    )
+
+    result = await agent.answer(101, 71, messages("Напомни через 3 минуты проверить чайник"), 0.3)
+
+    agent.store.prepare_reminder.assert_awaited_once_with(
+        101, 71, "проверить чайник", instant, "America/New_York"
+    )
+    assert result.confirmation == ACTION
+    agent.mcp.call.assert_not_awaited()
+
+
+async def test_lab3_relative_reminder_still_requires_user_timezone():
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "проверить чайник", "remind_at": "2026-10-12T09:03"})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    agent.store.get_timezone.return_value = None
+
+    result = await agent.answer(101, 71, messages("Напомни через 3 минуты проверить чайник"), 0.3)
+
+    assert "/timezone" in result.text
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("now", "model_time", "query"),
+    [
+        (
+            datetime(2026, 10, 27, 12, tzinfo=UTC),
+            "2026-11-01T01:30:00-04:00",
+            "Напомни в воскресенье в 01:30 отправить отчёт",
+        ),
+        (
+            datetime(2026, 3, 3, 12, tzinfo=UTC),
+            "2026-03-08T02:30:00-05:00",
+            "Напомни в воскресенье в 02:30 отправить отчёт",
+        ),
+    ],
+)
+async def test_lab3_weekday_reminder_keeps_dst_ambiguity_check(now, model_time, query):
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route, call(REMINDER, {"text": "отправить отчёт", "remind_at": model_time})
+    )
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    agent.clock = lambda: now
+    agent.store.get_timezone.return_value = "America/New_York"
+
+    result = await agent.answer(101, 71, messages(query), 0.3)
+
+    assert result.confirmation is None
+    assert "час" in result.text or "времени" in result.text
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("query", "model_task", "model_time"),
+    [
+        ("Напомни через 3 минуты проверить чайник", "выключить чайник", "2026-10-12T09:03"),
+        (
+            "Напомни через 3 минуты проверить чайник, а через 5 минут выключить",
+            "проверить чайник, а через 5 минут выключить",
+            "2026-10-12T09:03",
+        ),
+        (
+            "Напомни в пятницу в 17:00 отправить лабораторную.",
+            "отправить лабораторную",
+            "2026-11-28T17:00",
+        ),
+    ],
+)
+async def test_lab3_relative_and_weekday_reminders_reject_changed_or_ambiguous_request(
+    query, model_task, model_time
+):
+    from app.supervisor import SpecialistRouter
+
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(route, call(REMINDER, {"text": model_task, "remind_at": model_time}))
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    result = await agent.answer(101, 71, messages(query), 0.3)
+
+    assert result.confirmation is None
+    agent.store.prepare_reminder.assert_not_awaited()
+    agent.store.confirm_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("query", "task", "proposed", "instant"),
     [

@@ -21,7 +21,13 @@ from app.mcp_tools.contracts import (
     WeatherInput,
     validate_arguments,
 )
-from app.reminders import ReminderError, normalize_reminder_time, reminder_display_time
+from app.reminder_intent import relative_reminder_time
+from app.reminders import (
+    ReminderError,
+    get_user_zone,
+    normalize_reminder_time,
+    reminder_display_time,
+)
 
 MAX_MCP_CALLS = 2
 UNAVAILABLE_MESSAGE = "Инструменты сейчас недоступны. Попробуйте позже."
@@ -34,7 +40,9 @@ ACTIVE_VARIANT = "reminder_preview"
 _REMINDER_DESCRIPTION = (
     "Подготавливает черновик напоминания с точным моментом. "
     "Приложение запросит подтверждение после подготовки. "
-    "В text сохрани формулировку задачи пользователя без даты и времени."
+    "В text сохрани формулировку задачи пользователя без даты и времени. "
+    "Если указан интервал «через N минут/часов», рассчитай примерный ISO-момент; "
+    "точное время приложение определит по доверенным часам и исходному запросу."
 )
 _CONTROL_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {}}
 
@@ -183,6 +191,12 @@ def _reply(source: str, text: str, result: LLMResult) -> str:
 
 def _timestamp(value: str, query: str, context: RouteContext) -> tuple[str, str]:
     parsed = datetime.fromisoformat(value)
+    relative = relative_reminder_time(query, context.now)
+    if relative is not None:
+        if context.timezone is None:
+            raise ReminderError("timezone_required")
+        get_user_zone(context.timezone)
+        return relative.isoformat(), context.timezone
     explicit_offsets = set()
     for match in _OFFSET_TEXT.finditer(query):
         offset = match.group()

@@ -40,7 +40,9 @@ _MONTHS = {
 _NUMBERS = {"один": 1, "одну": 1, "два": 2, "две": 2, "три": 3, "четыре": 4}
 _DATE = (
     r"послезавтра|завтра|сегодня|"
+    + r"(?:в\s+)?(?:"
     + "|".join(_WEEKDAYS)
+    + r")"
     + r"|\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4}"
     + r"|\d{1,2}\s+(?:"
     + "|".join(_MONTHS)
@@ -70,6 +72,43 @@ def _task_text(value: str) -> str:
     return value.strip().rstrip(".!").rstrip()
 
 
+def _relative_match(query: str) -> re.Match[str] | None:
+    """Recognize only a complete, unambiguous request for one relative reminder."""
+    original = query.strip()
+    if any(char in original for char in '?«»"“”'):
+        return None
+    if re.search(r"\b(?:не|нет|без|кроме|not|except)\b", original, re.IGNORECASE):
+        return None
+    match = _RELATIVE_PREFIX.fullmatch(original) or _RELATIVE_AFTER.fullmatch(original)
+    if (
+        match is None
+        or not _task_text(match.group("task"))
+        or _EXTRA_TIME.search(match.group("task"))
+    ):
+        return None
+    return match
+
+
+def relative_reminder_time(query: str, now: datetime) -> datetime | None:
+    """Derive elapsed time from the user's request and trusted clock, not the model."""
+    match = _relative_match(query)
+    if match is None or now.utcoffset() is None:
+        return None
+    try:
+        raw_count = match.group("count").casefold()
+        count = int(raw_count) if raw_count.isdigit() else _NUMBERS[raw_count]
+        if count < 1:
+            return None
+        delta = (
+            timedelta(hours=count)
+            if match.group("unit").casefold().startswith("час")
+            else timedelta(minutes=count)
+        )
+        return now.astimezone(UTC) + delta
+    except (ValueError, KeyError, OverflowError):
+        return None
+
+
 def matches_reminder_request(
     query: str, text: str, proposed: str, now: datetime, zone: str
 ) -> bool:
@@ -81,7 +120,7 @@ def matches_reminder_request(
     match = _ABSOLUTE.fullmatch(original)
     relative = False
     if match is None:
-        match = _RELATIVE_PREFIX.fullmatch(original) or _RELATIVE_AFTER.fullmatch(original)
+        match = _relative_match(original)
         relative = True
     if match is None:
         return False
@@ -95,16 +134,9 @@ def matches_reminder_request(
         local = reminder_display_time(instant, zone)
         current = reminder_display_time(now, zone)
         if relative:
-            raw_count = match.group("count").casefold()
-            count = int(raw_count) if raw_count.isdigit() else _NUMBERS[raw_count]
-            if count < 1:
+            expected = relative_reminder_time(original, now)
+            if expected is None:
                 return False
-            delta = (
-                timedelta(hours=count)
-                if match.group("unit").casefold().startswith("час")
-                else timedelta(minutes=count)
-            )
-            expected = now.astimezone(UTC) + delta
             # Minute-level proposals are accepted when the user's request has minute precision.
             return instant.astimezone(UTC) in {expected, expected.replace(second=0, microsecond=0)}
         hour = int(match.group("hour"))
@@ -116,13 +148,15 @@ def matches_reminder_request(
                 return False
         if (local.hour, local.minute, local.second, local.microsecond) != (hour, minute, 0, 0):
             return False
-        marker = match.group("date").casefold()
+        marker = re.sub(r"^в\s+", "", match.group("date").casefold())
         if marker in {"сегодня", "завтра", "послезавтра"}:
             days = {"сегодня": 0, "завтра": 1, "послезавтра": 2}[marker]
             expected_date = current.date() + timedelta(days=days)
         elif marker in _WEEKDAYS:
             days = (_WEEKDAYS[marker] - current.weekday()) % 7
-            if days == 0:
+            # For the current weekday accept a future time today, but do not
+            # guess that a passed time refers to the same weekday next week.
+            if days == 0 and instant.astimezone(UTC) <= now.astimezone(UTC):
                 return False
             expected_date = current.date() + timedelta(days=days)
         elif "-" in marker:
@@ -147,9 +181,5 @@ def verified_reminder_text(
     if not matches_reminder_request(query, text, proposed, now, zone):
         return None
     original = query.strip()
-    match = (
-        _ABSOLUTE.fullmatch(original)
-        or _RELATIVE_PREFIX.fullmatch(original)
-        or _RELATIVE_AFTER.fullmatch(original)
-    )
+    match = _ABSOLUTE.fullmatch(original) or _relative_match(original)
     return match.group("task").strip() if match else None
