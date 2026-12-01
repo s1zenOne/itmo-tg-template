@@ -539,6 +539,39 @@ async def test_lab3_full_reminder_is_prepared_for_confirmation_with_trusted_owne
     agent.mcp.call.assert_not_awaited()
 
 
+@pytest.mark.parametrize("hour,accepted", [(17, True), (18, False)])
+async def test_lab3_friday_reminder_reaches_confirmation_only_at_requested_time(hour, accepted):
+    from app.supervisor import SpecialistRouter
+
+    now = datetime(2026, 11, 24, 14, 24, 25, tzinfo=UTC)
+    route = call("select_route", {"target": "schedule", "reason": "reminder", "confidence": 0.9})
+    agent = agent_fixture(
+        route,
+        call(REMINDER, {"text": "отправить лабораторную", "remind_at": f"2026-11-27T{hour}:00"}),
+    )
+    agent.clock = lambda: now
+    agent.specialist_router = SpecialistRouter(agent.router.llm)
+    instant = datetime(2026, 11, 27, 14, tzinfo=UTC)
+    agent.store.prepare_reminder.return_value = PreparedReminder(
+        ACTION, "отправить лабораторную.", instant, TIMEZONE, now, "pending"
+    )
+    response = await agent.answer(
+        101, 71, messages("Напомни в пятницу в 17:00 отправить лабораторную."), 0.3
+    )
+    if accepted:
+        assert response.confirmation == ACTION
+        assert "отправить лабораторную." in response.text
+        assert "2026-11-27 17:00:00+03:00" in response.text
+        agent.store.prepare_reminder.assert_awaited_once_with(
+            101, 71, "отправить лабораторную.", instant, TIMEZONE
+        )
+    else:
+        assert response.confirmation is None
+        assert "Уточните" in response.text
+        agent.store.prepare_reminder.assert_not_awaited()
+    agent.mcp.call.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("query", "task", "proposed", "instant"),
     [

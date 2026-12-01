@@ -338,6 +338,35 @@ def test_same_weekday_requires_clarification():
     )
 
 
+def test_weekday_with_preposition_uses_user_timezone_and_preserves_task():
+    from app.reminder_intent import verified_reminder_text
+
+    query = "Напомни в пятницу в 17:00 отправить лабораторную."
+    now = datetime(2026, 11, 24, 14, 24, 25, tzinfo=UTC)
+    proposed = "2026-11-27T14:00:00+00:00"
+    actual = verified_reminder_text(query, "отправить лабораторную", proposed, now, "Europe/Moscow")
+    assert actual == "отправить лабораторную."
+    assert verified_reminder_text(query, "отправить отчёт", proposed, now, "Europe/Moscow") is None
+    assert (
+        verified_reminder_text(
+            query, "отправить лабораторную", "2026-12-04T14:00:00+00:00", now, "Europe/Moscow"
+        )
+        is None
+    )
+
+
+def test_weekday_with_vo_preposition():
+    from app.reminder_intent import matches_reminder_request
+
+    assert matches_reminder_request(
+        "Напомни во вторник в 17:00 отправить отчёт",
+        "отправить отчёт",
+        "2026-10-13T17:00:00+00:00",
+        datetime(2026, 10, 12, 6, tzinfo=UTC),
+        "UTC",
+    )
+
+
 @pytest.mark.parametrize(
     "proposal,expected",
     [
